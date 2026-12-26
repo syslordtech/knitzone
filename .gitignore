@@ -1,0 +1,5 @@
+# Ignore logs, temp files
+*.log
+node_modules/
+dist/
+.DS_Store
