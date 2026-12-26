@@ -24,25 +24,99 @@
 
   <script type="text/babel">
     // ---------------------------------------------------------------
-    // Mock data – derived from the Access‑schema export (tables.csv) and
-    // the PostgreSQL target schema (db/schema.sql).  In a real app you
-    // would fetch this from your PostgreSQL backend.
+    // Authentication helpers (JWT stored in localStorage)
     // ---------------------------------------------------------------
-    const jobs = [
-      { id: 1, job_no: "JOB-001", party_name: "P.S.R GARMENTS", status: "OPEN",   created_at: "2025-04-10" },
-      { id: 2, job_no: "JOB-002", party_name: "VIKAS KNITWEAR",   status: "IN_PROGRESS", created_at: "2025-04-12" },
-      { id: 3, job_no: "JOB-003", party_name: "J.M. HOSIERY FACTORY", status: "CLOSED",  created_at: "2025-03-28" },
-    ];
+    const TOKEN_KEY = 'knitzone_token';
+    const getToken = () => localStorage.getItem(TOKEN_KEY);
+    const setToken = (token) => localStorage.setItem(TOKEN_KEY, token);
+    const removeToken = () => localStorage.removeItem(TOKEN_KEY);
 
-    const columns = [
-      { key: "job_no", label: "Job No" },
-      { key: "party_name", label: "Party" },
-      { key: "status", label: "Status" },
-      { key: "created_at", label: "Created At" },
-    ];
+    // ---------- Login / Logout UI ----------
+    const [isLoggingIn, setIsLoggingIn] = React.useState(false);
+    const [loginError, setLoginError] = React.useState('');
+
+    const handleLogin = async (e) => {
+      e.preventDefault();
+      const form = e.target;
+      const username = form.username.value;
+      const password = form.password.value;
+      const resp = await fetch('http://localhost:3000/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password })
+      });
+      const data = await resp.json();
+      if (data.token) {
+        setToken(data.token);
+        setIsLoggingIn(false);
+      } else {
+        setLoginError(data.error || 'Invalid credentials');
+        setIsLoggingIn(false);
+      }
+    };
+    const handleLogout = () => {
+      removeToken();
+    };
+
+    // ---------- Fetch jobs from the API ----------
+    const [jobs, setJobs] = React.useState([]);
+    const [fetchError, setFetchError] = React.useState('');
+
+    React.useEffect(() => {
+      const token = getToken();
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      fetch('http://localhost:3000/jobs', { headers })
+        .then(r => {
+          if (!r.ok) throw new Error('Network error');
+          return r.json();
+        })
+        .then(data => setJobs(data))
+        .catch(err => {
+          setFetchError(err.message);
+          // fallback to mock data so the UI still works
+          setJobs([
+            { id: 1, job_no: 'JOB-001', party_name: 'P.S.R GARMENTS', status: 'OPEN',   created_at: '2025-04-10' },
+            { id: 2, job_no: 'JOB-002', party_name: 'VIKAS KNITWEAR',   status: 'IN_PROGRESS', created_at: '2025-04-12' },
+            { id: 3, job_no: 'JOB-003', party_name: 'J.M. HOSIERY FACTORY', status: 'CLOSED',  created_at: '2025-03-28' },
+          ]);
+        });
+    }, [getToken]);
+
+    // ---------- Simple Add‑Job form (protected) ----------
+    const [newJob, setNewJob] = React.useState({ job_no: '', party_name: '', status: 'OPEN', created_at: '' });
+
+    const handleAddJob = async (e) => {
+      e.preventDefault();
+      const token = getToken();
+      if (!token) { alert('Please login first'); return; }
+      const resp = await fetch('http://localhost:3000/jobs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          job_no: newJob.job_no,
+          party_id: 1,               // placeholder – real app would map party_name → id
+          status: newJob.status,
+          order_date: newJob.created_at,
+          due_date: newJob.created_at,
+          total_qty: '',
+          total_amount: '',
+          remarks: ''
+        })
+      });
+      const data = await resp.json();
+      if (resp.ok) {
+        setJobs(prev => [data, ...prev]);   // prepend new job
+        setNewJob({ job_no: '', party_name: '', status: 'OPEN', created_at: '' });
+      } else {
+        alert(data.error || 'Failed to add job');
+      }
+    };
 
     // ---------------------------------------------------------------
-    // SortableTable – simple client‑side sort, no extra dependencies
+    // SortableTable – unchanged, just receives the (possibly fetched) data
     // ---------------------------------------------------------------
     function SortableTable({ data, columns, onSort }) {
       const [sortKey, setSortKey] = React.useState();
@@ -107,30 +181,88 @@
     // App – the page itself
     // ---------------------------------------------------------------
     function App() {
-      const [sortKey, setSortKey] = React.useState();
-      const handleSort = (key) => {
-        setSortKey(key);
-        // In a real app you would also trigger a fetch/re‑sort here.
-      };
       return (
         <div className="min-h-screen bg-gray-100">
-          <header className="bg-white shadow border-b border-gray-200">
-            <div className="max-w-7xl mx-auto px-4 py-3">
-              <h1 className="text-2xl font-bold text-gray-900">
-                KnitZone – Migration Dashboard
-              </h1>
-              <p className="text-sm text-gray-500">
-                Overview of jobs, parties and status (mock data) – part of the
-                VB6 → Web migration assessment.
-              </p>
+          {/* ---------- Auth bar ---------- */}
+          {getToken() ? (
+            <div className="bg-white shadow border-b border-gray-200 p-4">
+              <span className="text-gray-700">Logged in as: <strong>{window.localStorage.getItem('user') || 'user'}</strong>}
+              <button
+                onClick={handleLogout}
+                className="ml-4 bg-red-500 text-white px-3 py-1 rounded"
+              >
+                Logout
+              </button>
             </div>
-          </header>
+          ) : (
+            <div className="bg-white shadow border-b border-gray-200 p-4">
+              <h3 className="text-sm font-medium">Login</h3>
+              {loginError && <p className="text-red-600">{loginError}</p>}
+              <form onSubmit={handleLogin} className="mt-2">
+                <input
+                  type="text"
+                  name="username"
+                  placeholder="Username"
+                  required
+                  className="border rounded p-1 mr-1"
+                />
+                <input
+                  type="password"
+                  name="password"
+                  placeholder="Password"
+                  required
+                  className="border rounded p-1"
+                />
+                <button type="submit" className="mt-2 bg-blue-600 text-white px-4 py-1 rounded">
+                  Sign in
+                </button>
+              </form>
+            </div>
+          )}
 
           <main className="max-w-7xl mx-auto p-4">
-            <SortableTable data={jobs} columns={columns} onSort={handleSort} />
+            {fetchError && <p className="mt-4 text-sm text-red-600">{fetchError}</p>}
+
+            <SortableTable data={jobs} columns={columns} onSort={() => {}} />
+
             <p className="mt-4 text-sm text-gray-500">
               Data source: Access schema‑export → PostgreSQL db/schema.sql.
             </p>
+
+            {/* ---------- Add Job form (visible only when logged in) ---------- */}
+            {getToken() && (
+              <form onSubmit={handleAddJob} className="mt-4 space-y-2">
+                <input
+                  type="text"
+                  placeholder="Job No"
+                  name="job_no"
+                  value={newJob.job_no}
+                  onChange={e => setNewJob({ ...newJob, job_no: e.target.value })}
+                  required
+                  className="border rounded p-1"
+                />
+                <select
+                  value={newJob.status}
+                  onChange={e =>
+                    setNewJob({ ...newJob, status: e.target.value })}
+                  className="border rounded p-1"
+                >
+                  <option value="OPEN">Open</option>
+                  <option value="IN_PROGRESS">In Progress</option>
+                  <option value="CLOSED">Closed</option>
+                </select>
+                <input
+                  type="date"
+                  value={newJob.created_at}
+                  onChange={e =>
+                    setNewJob({ ...newJob, created_at: e.target.value })}
+                  className="border rounded p-1 mt-2"
+                />
+                <button type="submit" className="mt-2 bg-green-600 text-white px-4 py-1 rounded">
+                  Add Job
+                </button>
+              </form>
+            )}
           </main>
         </div>
       );
