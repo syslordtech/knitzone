@@ -1,0 +1,30 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16
+    container_name: knitzone-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: knitzone
+      POSTGRES_PASSWORD: knitzone
+      POSTGRES_DB: knitzone
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/1-init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+
+  api:
+    build: ./api
+    container_name: knitzone-api
+    restart: unless-stopped
+    depends_on:
+      - db
+    environment:
+      DATABASE_URL: postgres://knitzone:knitzone@db:5432/knitzone
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
